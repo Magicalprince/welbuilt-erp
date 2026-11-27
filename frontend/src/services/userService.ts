@@ -116,16 +116,23 @@ export async function getFounderFinances(): Promise<{
     // Salary is taken by all three founders together, not a personal draw
     // like Withdrawal — so it belongs in the shared pool everyone's equity
     // slice comes from, exactly like any other expense. Each founder's
-    // earnedShare is their equityPercent slice of the company Bank
-    // Balance (Revenue - Expenses - Salary - Withdrawals, already computed
-    // once, company-wide, in getCompanyBankBalance). Salary must NOT be
-    // subtracted a second time per founder below — that would double-count
-    // it and, worse, make one founder's salary look like it only reduced
-    // their own card when the shared pool had already absorbed it once for
-    // everyone. Withdrawn stays as a personal deduction since Withdrawal
-    // IS the mechanism for a founder pulling money out individually.
-    const { getCompanyBankBalance } = await import("./financeService");
-    const bankBalance = await getCompanyBankBalance();
+    // earnedShare is their equityPercent slice of Net Profit (Revenue -
+    // Expenses - Salary, via getNetProfit() — NOT getCompanyBankBalance(),
+    // which additionally subtracts Withdrawals company-wide). Withdrawals
+    // are a personal draw, not a shared-pool deduction: using
+    // getCompanyBankBalance() here was the bug — recording any one
+    // founder's withdrawal shrank the Net Profit pool for ALL three
+    // founders equally (since everyone's earnedShare was a slice of the
+    // same already-withdrawal-reduced number), and then that same
+    // founder's own totalWithdrawals was subtracted a second time from
+    // their own availableBalance below — e.g. a founder with ₹77k earned
+    // withdrawing ₹62k would see both their own AND every other founder's
+    // Earned figure drop, and could go negative even though ₹62k is well
+    // under their ₹77k share. Each founder's own totalWithdrawals is
+    // still subtracted exactly once, individually, below — that's the
+    // only place Withdrawals should ever apply.
+    const { getNetProfit } = await import("./financeService");
+    const netProfit = await getNetProfit();
 
     // Get withdrawals and repayments for each founder
     const { getWithdrawalsByFounder } = await import("./withdrawalService");
@@ -143,7 +150,7 @@ export async function getFounderFinances(): Promise<{
             .filter((w) => w.status === "APPROVED")
             .reduce((sum, w) => sum + w.amount, 0);
           const totalWithdrawals = totalWithdrawn - totalRepaid;
-          const earnedShare = bankBalance * (founder.equityPercent / 100);
+          const earnedShare = netProfit * (founder.equityPercent / 100);
 
           return {
             id: founder.id,
